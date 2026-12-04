@@ -30,11 +30,16 @@ yellow() { printf '\033[33m%s\033[0m' "$*"; }
 red()    { printf '\033[31m%s\033[0m' "$*"; }
 dim()    { printf '\033[2m%s\033[0m' "$*"; }
 
-# ── first-time setup ─────────────────────────────────────────────────────
+# ── first-time setup (3-step wizard) ─────────────────────────────────────
 setup_preferences() {
+    local diet_prefs menu_types price_role
+
     echo ""
-    bold "🎭  Kookos Lunch Menu — Dietary Preferences"
+    bold "🎭  Kookos Lunch Menu — Preferences Setup"
     echo ""
+
+    # ── Step 1: Dietary restrictions ───────────────────────────────────
+    echo "  Step 1/3 — Dietary restrictions"
     echo "  Select any dietary requirements you have."
     echo "  You'll only see dishes compatible with ALL your selections."
     echo ""
@@ -46,13 +51,14 @@ setup_preferences() {
     echo "  6   No garlic      (ILM)"
     echo ""
 
-    local raw has_all=false diet_prefs=""
+    local raw has_all=false
     while true; do
         read -r -p "  Enter number(s), space-separated (e.g. '2 4' or '1'): " raw
         [[ -n "${raw:-}" ]] && break
     done
     local -a choices
     read -r -a choices <<< "$raw"
+    diet_prefs=""
     for c in "${choices[@]}"; do
         case "$c" in
             1) has_all=true; break ;;
@@ -69,13 +75,87 @@ setup_preferences() {
     else
         diet_prefs="${diet_prefs%"${diet_prefs##*[![:space:]]}"}"
     fi
-    echo "$diet_prefs" > "$CONFIG_FILE"
     echo ""
     if [[ "$diet_prefs" == "all" ]]; then
-        echo "  $(green "✓")  No restrictions — showing all dishes."
+        echo "  $(green "✓")  Diet: no restrictions"
     else
-        echo "  $(green "✓")  Saved: $(bold "$diet_prefs")"
+        echo "  $(green "✓")  Diet: $(bold "$diet_prefs")"
     fi
+
+    # ── Step 2: Menu types ─────────────────────────────────────────────
+    echo ""
+    echo "  Step 2/3 — Menu types to show"
+    echo "  Which set-menu categories are you interested in?"
+    echo ""
+    echo "  1   All types"
+    echo "  2   Vegan        (Vegaaninen)"
+    echo "  3   Vegetarian   (Kasvis)"
+    echo "  4   Regular      (Lounas — meat / fish)"
+    echo ""
+    raw=""
+    while true; do
+        read -r -p "  Enter number(s), space-separated (e.g. '2 3' or '1'): " raw
+        [[ -n "${raw:-}" ]] && break
+    done
+    read -r -a choices <<< "$raw"
+    has_all=false; menu_types=""
+    for c in "${choices[@]}"; do
+        case "$c" in
+            1) has_all=true; break ;;
+            2) menu_types="${menu_types}vegan " ;;
+            3) menu_types="${menu_types}vegetarian " ;;
+            4) menu_types="${menu_types}regular " ;;
+            *) echo "  $(red "Unknown: $c — skipping")" >&2 ;;
+        esac
+    done
+    if $has_all || [[ -z "${menu_types// /}" ]]; then
+        menu_types="all"
+    else
+        menu_types="${menu_types%"${menu_types##*[![:space:]]}"}"
+    fi
+    echo ""
+    if [[ "$menu_types" == "all" ]]; then
+        echo "  $(green "✓")  Menu types: all"
+    else
+        echo "  $(green "✓")  Menu types: $(bold "$menu_types")"
+    fi
+
+    # ── Step 3: Price role ─────────────────────────────────────────────
+    echo ""
+    echo "  Step 3/3 — Your status"
+    echo "  Which price tier applies to you?"
+    echo ""
+    echo "  1   Student      (Opiskelija)"
+    echo "  2   Staff        (Henkilökunta)"
+    echo "  3   Visitor      (Vierailija)"
+    echo ""
+    while true; do
+        read -r -p "  Enter number (1, 2, or 3): " raw
+        case "$raw" in
+            1) price_role="student"; break ;;
+            2) price_role="staff"; break ;;
+            3) price_role="visitor"; break ;;
+            *) echo "  $(red "Please enter 1, 2, or 3.")" >&2 ;;
+        esac
+    done
+    local role_label
+    case "$price_role" in
+        student) role_label="Opiskelija" ;;
+        staff)   role_label="Henkilökunta" ;;
+        visitor) role_label="Vierailija" ;;
+    esac
+    echo ""
+    echo "  $(green "✓")  Status: $(bold "$role_label")"
+
+    # ── Write config (3 lines) ─────────────────────────────────────────
+    {
+        echo "$diet_prefs"
+        echo "$menu_types"
+        echo "$price_role"
+    } > "$CONFIG_FILE"
+
+    echo ""
+    echo "  $(green "✓")  Preferences saved.  Run 'teak-menu --setup' to change them."
     echo ""
 }
 
@@ -83,8 +163,21 @@ read_preferences() {
     if [[ ! -f "$CONFIG_FILE" ]]; then
         setup_preferences
     fi
-    PREF_DIET=$(cat "$CONFIG_FILE")
+    local line_count
+    line_count=$(wc -l < "$CONFIG_FILE" | tr -d ' ')
+    if [[ "$line_count" -lt 3 ]]; then
+        echo ""
+        yellow "  Old preferences format detected — let's set things up again."
+        rm -f "$CONFIG_FILE"
+        setup_preferences
+        line_count=3
+    fi
+    PREF_DIET=$(sed  -n '1p' "$CONFIG_FILE")
+    PREF_MENU=$(sed  -n '2p' "$CONFIG_FILE")
+    PREF_ROLE=$(sed  -n '3p' "$CONFIG_FILE")
     PREF_DIET="${PREF_DIET:-all}"
+    PREF_MENU="${PREF_MENU:-all}"
+    PREF_ROLE="${PREF_ROLE:-student}"
 }
 
 fetch_menu() {
@@ -137,8 +230,6 @@ main() {
     check_python
     read_preferences
 
-    if [[ "$PREF_DIET" == "all" ]]; then show_all="true"; fi
-
     local menu_json
     menu_json=$(fetch_menu)
 
@@ -146,6 +237,8 @@ main() {
         | TEAK_MODE="$mode" \
           TEAK_SHOW_ALL="$show_all" \
           TEAK_PREFS="$PREF_DIET" \
+          TEAK_MENU_TYPES="$PREF_MENU" \
+          TEAK_ROLE="$PREF_ROLE" \
           python3 "$PY_HELPER"
 }
 
