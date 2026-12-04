@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # teak-menu — Check today's lunch at Kookos (Teatterikorkeakoulu, Haapaniemenkatu 6)
 # Uses the Compass Group (Food&Co) JSON API.
+#
+# Usage:
+#   teak-menu              Today's lunch (filtered by your preferences)
+#   teak-menu --all        Show everything, unfiltered
+#   teak-menu --setup      Reconfigure all preferences
+#   teak-menu --week       Show the full week's menu
+#   teak-menu --tomorrow   Show tomorrow's menu
+#   teak-menu --raw        Dump raw API JSON
+#   teak-menu --help       This help
 
 set -euo pipefail
 
@@ -9,7 +18,9 @@ PY_HELPER="${SCRIPT_DIR}/teak-menu.py"
 
 check_python() {
     if ! command -v python3 &>/dev/null; then
-        echo "python3 is required but not found. Please install Python 3." >&2
+        echo "$(red '✗  python3 is required but not found.') Please install Python 3:" >&2
+        echo "    macOS:  brew install python3" >&2
+        echo "    Linux:  sudo apt install python3  (or your package manager)" >&2
         exit 1
     fi
 }
@@ -27,17 +38,19 @@ yellow() { printf '\033[33m%s\033[0m' "$*"; }
 red()    { printf '\033[31m%s\033[0m' "$*"; }
 dim()    { printf '\033[2m%s\033[0m' "$*"; }
 
-# ── first-time setup (5-step wizard) ─────────────────────────────────────
+# ── first-time setup (7-step wizard) ─────────────────────────────────────
 setup_preferences() {
     local diet_prefs menu_types price_role show_dessert pref_lang
+    local show_emoji show_tooltips
 
     echo ""
     bold "🎭  Kookos Lunch Menu — Preferences Setup"
     echo ""
 
     # ── Step 1: Dietary restrictions ───────────────────────────────────
-    echo "  Step 1/5 — Dietary restrictions"
+    echo "  Step 1/7 — Dietary restrictions"
     echo "  Select any dietary requirements you have."
+    echo "  You'll only see dishes compatible with ALL your selections."
     echo ""
     echo "  1   No restrictions"
     echo "  2   Lactose-free  (L)"
@@ -63,7 +76,7 @@ setup_preferences() {
             4) diet_prefs="${diet_prefs}G " ;;
             5) diet_prefs="${diet_prefs}Veg " ;;
             6) diet_prefs="${diet_prefs}ILM " ;;
-            *) echo "  $(red "Unknown: $c — skipping")" >&2 ;;
+            *) echo "  $(red "⚠  Unknown: $c — skipping")" >&2 ;;
         esac
     done
     if $has_all || [[ -z "${diet_prefs// /}" ]]; then
@@ -80,7 +93,7 @@ setup_preferences() {
 
     # ── Step 2: Menu types ─────────────────────────────────────────────
     echo ""
-    echo "  Step 2/5 — Menu types to show"
+    echo "  Step 2/7 — Menu types to show"
     echo "  Which set-menu categories are you interested in?"
     echo ""
     echo "  1   All types"
@@ -101,7 +114,7 @@ setup_preferences() {
             2) menu_types="${menu_types}vegan " ;;
             3) menu_types="${menu_types}vegetarian " ;;
             4) menu_types="${menu_types}regular " ;;
-            *) echo "  $(red "Unknown: $c — skipping")" >&2 ;;
+            *) echo "  $(red "⚠  Unknown: $c — skipping")" >&2 ;;
         esac
     done
     if $has_all || [[ -z "${menu_types// /}" ]]; then
@@ -118,7 +131,7 @@ setup_preferences() {
 
     # ── Step 3: Price role ─────────────────────────────────────────────
     echo ""
-    echo "  Step 3/5 — Your status"
+    echo "  Step 3/7 — Your status"
     echo "  Which price tier applies to you?"
     echo ""
     echo "  1   Student      (Opiskelija)"
@@ -131,7 +144,7 @@ setup_preferences() {
             1) price_role="student"; break ;;
             2) price_role="staff"; break ;;
             3) price_role="visitor"; break ;;
-            *) echo "  $(red "Please enter 1, 2, or 3.")" >&2 ;;
+            *) echo "  $(red "⚠  Please enter 1, 2, or 3.")" >&2 ;;
         esac
     done
     local role_label
@@ -145,7 +158,7 @@ setup_preferences() {
 
     # ── Step 4: Dessert ────────────────────────────────────────────────
     echo ""
-    echo "  Step 4/5 — Dessert"
+    echo "  Step 4/7 — Dessert"
     echo "  Do you want the dessert (Jälkiruoka) to appear in the menu?"
     echo ""
     echo "  1   Yes — show desserts"
@@ -156,7 +169,7 @@ setup_preferences() {
         case "$raw" in
             1) show_dessert="true"; break ;;
             2) show_dessert="false"; break ;;
-            *) echo "  $(red "Please enter 1 or 2.")" >&2 ;;
+            *) echo "  $(red "⚠  Please enter 1 or 2.")" >&2 ;;
         esac
     done
     echo ""
@@ -168,7 +181,7 @@ setup_preferences() {
 
     # ── Step 5: Language ───────────────────────────────────────────────
     echo ""
-    echo "  Step 5/5 — Menu language"
+    echo "  Step 5/7 — Menu language"
     echo "  Which language should the menu be displayed in?"
     echo ""
     echo "  1   Finnish   (Suomi)"
@@ -181,7 +194,7 @@ setup_preferences() {
             1) pref_lang="fi"; break ;;
             2) pref_lang="sv"; break ;;
             3) pref_lang="en"; break ;;
-            *) echo "  $(red "Please enter 1, 2, or 3.")" >&2 ;;
+            *) echo "  $(red "⚠  Please enter 1, 2, or 3.")" >&2 ;;
         esac
     done
     local lang_label
@@ -193,13 +206,62 @@ setup_preferences() {
     echo ""
     echo "  $(green "✓")  Language: $(bold "$lang_label")"
 
-    # ── Write config (5 lines) ─────────────────────────────────────────
+    # ── Step 6: Emoji ──────────────────────────────────────────────────
+    echo ""
+    echo "  Step 6/7 — Emoji"
+    echo "  Do you want decorative emoji in the output (🎭 📅 🍽️ 💡)?"
+    echo ""
+    echo "  1   Yes — show emoji"
+    echo "  2   No  — plain text"
+    echo ""
+    while true; do
+        read -r -p "  Enter number (1 or 2): " raw
+        case "$raw" in
+            1) show_emoji="true"; break ;;
+            2) show_emoji="false"; break ;;
+            *) echo "  $(red "⚠  Please enter 1 or 2.")" >&2 ;;
+        esac
+    done
+    echo ""
+    if [[ "$show_emoji" == "true" ]]; then
+        echo "  $(green "✓")  Emoji: shown"
+    else
+        echo "  $(green "✓")  Emoji: hidden"
+    fi
+
+    # ── Step 7: Tooltips ───────────────────────────────────────────────
+    echo ""
+    echo "  Step 7/7 — Tooltips"
+    echo "  Do you want the extra info lines?"
+    echo "  (filter summary, cache status, tip at the bottom)"
+    echo ""
+    echo "  1   Yes — show tooltips"
+    echo "  2   No  — hide tooltips"
+    echo ""
+    while true; do
+        read -r -p "  Enter number (1 or 2): " raw
+        case "$raw" in
+            1) show_tooltips="true"; break ;;
+            2) show_tooltips="false"; break ;;
+            *) echo "  $(red "⚠  Please enter 1 or 2.")" >&2 ;;
+        esac
+    done
+    echo ""
+    if [[ "$show_tooltips" == "true" ]]; then
+        echo "  $(green "✓")  Tooltips: shown"
+    else
+        echo "  $(green "✓")  Tooltips: hidden"
+    fi
+
+    # ── Write config (7 lines) ─────────────────────────────────────────
     {
         echo "$diet_prefs"
         echo "$menu_types"
         echo "$price_role"
         echo "$show_dessert"
         echo "$pref_lang"
+        echo "$show_emoji"
+        echo "$show_tooltips"
     } > "$CONFIG_FILE"
 
     echo ""
@@ -213,23 +275,27 @@ read_preferences() {
     fi
     local line_count
     line_count=$(wc -l < "$CONFIG_FILE" | tr -d ' ')
-    if [[ "$line_count" -lt 5 ]]; then
+    if [[ "$line_count" -lt 7 ]]; then
         echo ""
-        yellow "  Old preferences format detected — let's set things up again."
+        yellow "  ⚠  Old or incomplete preferences detected — let's set things up again."
         rm -f "$CONFIG_FILE"
         setup_preferences
-        line_count=5
+        line_count=7
     fi
-    PREF_DIET=$(sed    -n '1p' "$CONFIG_FILE")
-    PREF_MENU=$(sed    -n '2p' "$CONFIG_FILE")
-    PREF_ROLE=$(sed    -n '3p' "$CONFIG_FILE")
-    PREF_DESSERT=$(sed -n '4p' "$CONFIG_FILE")
-    PREF_LANG=$(sed    -n '5p' "$CONFIG_FILE")
+    PREF_DIET=$(sed      -n '1p' "$CONFIG_FILE")
+    PREF_MENU=$(sed      -n '2p' "$CONFIG_FILE")
+    PREF_ROLE=$(sed      -n '3p' "$CONFIG_FILE")
+    PREF_DESSERT=$(sed   -n '4p' "$CONFIG_FILE")
+    PREF_LANG=$(sed      -n '5p' "$CONFIG_FILE")
+    PREF_EMOJI=$(sed     -n '6p' "$CONFIG_FILE")
+    PREF_TOOLTIPS=$(sed  -n '7p' "$CONFIG_FILE")
     PREF_DIET="${PREF_DIET:-all}"
     PREF_MENU="${PREF_MENU:-all}"
     PREF_ROLE="${PREF_ROLE:-student}"
     PREF_DESSERT="${PREF_DESSERT:-true}"
     PREF_LANG="${PREF_LANG:-fi}"
+    PREF_EMOJI="${PREF_EMOJI:-true}"
+    PREF_TOOLTIPS="${PREF_TOOLTIPS:-true}"
 }
 
 fetch_menu() {
@@ -277,9 +343,17 @@ main() {
             --tomorrow)   mode="tomorrow"; shift ;;
             --raw|-r)     mode="raw"; shift ;;
             --help|-h)
-                echo "Usage: teak-menu [--all] [--week] [--tomorrow] [--setup] [--raw]"
+                echo "Usage: teak-menu [--all] [--week] [--tomorrow] [--setup] [--raw] [--help]"
+                echo ""
+                echo "  (no args)    Today's lunch, filtered by your preferences"
+                echo "  --all, -a    Show all dishes (ignore all preferences)"
+                echo "  --week, -w   Full week menu (Mon–Fri)"
+                echo "  --tomorrow   Tomorrow's menu"
+                echo "  --setup, -s  Reconfigure all preferences (7‑step wizard)"
+                echo "  --raw, -r    Dump raw API JSON"
+                echo "  --help, -h   This help"
                 exit 0 ;;
-            *) echo "Unknown option: $1" >&2; exit 1 ;;
+            *) echo "Unknown option: $1 (use --help for usage)" >&2; exit 1 ;;
         esac
     done
 
@@ -297,6 +371,8 @@ main() {
           TEAK_ROLE="$PREF_ROLE" \
           TEAK_SHOW_DESSERT="$PREF_DESSERT" \
           TEAK_LANG="$PREF_LANG" \
+          TEAK_SHOW_EMOJI="$PREF_EMOJI" \
+          TEAK_SHOW_TOOLTIPS="$PREF_TOOLTIPS" \
           python3 "$PY_HELPER"
 }
 

@@ -4,13 +4,15 @@ type / dessert preference, and print with role-appropriate pricing.
 
 Reads the menu JSON from stdin.
 Environment variables:
-  TEAK_MODE          "today" | "tomorrow" | "week" | "raw"
-  TEAK_SHOW_ALL      "true" | "false"
-  TEAK_PREFS         space-separated diet codes, or "all"
-  TEAK_MENU_TYPES    space-separated menu categories, or "all"
-  TEAK_ROLE          "student" | "staff" | "visitor"
-  TEAK_SHOW_DESSERT  "true" | "false"
-  TEAK_LANG          "fi" | "sv" | "en"
+  TEAK_MODE            "today" | "tomorrow" | "week" | "raw"
+  TEAK_SHOW_ALL        "true" | "false"
+  TEAK_PREFS           space-separated diet codes, or "all"
+  TEAK_MENU_TYPES      space-separated menu categories, or "all"
+  TEAK_ROLE            "student" | "staff" | "visitor"
+  TEAK_SHOW_DESSERT    "true" | "false"
+  TEAK_LANG            "fi" | "sv" | "en"
+  TEAK_SHOW_EMOJI      "true" | "false"
+  TEAK_SHOW_TOOLTIPS   "true" | "false"
 """
 
 import json
@@ -19,11 +21,14 @@ import re
 import sys
 from datetime import date, datetime, timedelta
 
+
+# ── ANSI helpers ──────────────────────────────────────────────────────────
 BOLD = "\033[1m"
 GREEN = "\033[32m"
 YELLOW = "\033[33m"
 DIM = "\033[2m"
 RESET = "\033[0m"
+
 
 # ── multi-language keywords ───────────────────────────────────────────────
 VEGAN_KW = ["vegaani", "vegaaninen", "vegansk", "vegan"]
@@ -43,6 +48,8 @@ ROLE_LABELS = {
     "en": {"student": "Student", "staff": "Staff", "visitor": "Visitor"},
 }
 
+
+# ── dietary code helpers ──────────────────────────────────────────────────
 
 def extract_codes(component: str) -> set[str]:
     flat = component.replace("\\n", " ").replace("\n", " ")
@@ -69,6 +76,8 @@ def is_compatible(component: str, required_codes: set[str]) -> bool:
     return required_codes.issubset(extract_codes(component))
 
 
+# ── menu-type classification ──────────────────────────────────────────────
+
 def classify_menu(name: str) -> str:
     nl = name.lower()
     for kw in DESSERT_KW:
@@ -88,6 +97,8 @@ def is_dessert_menu(name: str) -> bool:
     return any(kw in nl for kw in DESSERT_KW)
 
 
+# ── price extraction ──────────────────────────────────────────────────────
+
 def extract_price(price_str: str, role: str, lang: str = "fi") -> str:
     if not price_str:
         return ""
@@ -100,6 +111,8 @@ def extract_price(price_str: str, role: str, lang: str = "fi") -> str:
             return part.strip()
     return price_str
 
+
+# ── date helpers ──────────────────────────────────────────────────────────
 
 def fmt_date(date_str: str, lang: str = "fi") -> str:
     dt = datetime.strptime(date_str, "%Y-%m-%d")
@@ -115,15 +128,17 @@ def fmt_date(date_str: str, lang: str = "fi") -> str:
     return f"{day_names[dt.weekday()]} {dt.day}.{dt.month}.{dt.year}"
 
 
+# ── main ──────────────────────────────────────────────────────────────────
+
 def main() -> None:
     raw = sys.stdin.read()
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        print(f"\n  {BOLD}\033[31mFailed to parse the menu response.{RESET}\n")
+        print(f"\n  {BOLD}\033[31m✗  Failed to parse the menu response.{RESET}\n")
         sys.exit(1)
     if "error" in data:
-        print(f"\n  {BOLD}\033[31m{data['error']}{RESET}\n")
+        print(f"\n  {BOLD}\033[31m✗  {data['error']}{RESET}\n")
         sys.exit(1)
 
     mode = os.environ.get("TEAK_MODE", "today")
@@ -145,6 +160,15 @@ def main() -> None:
         show_dessert = True
 
     role = os.environ.get("TEAK_ROLE", "student")
+
+    show_emoji = os.environ.get("TEAK_SHOW_EMOJI", "true") == "true"
+    show_tooltips = os.environ.get("TEAK_SHOW_TOOLTIPS", "true") == "true"
+
+    E_THEATRE = "🎭  " if show_emoji else ""
+    E_CALENDAR = "📅  " if show_emoji else ""
+    E_FOOD = "🍽️  " if show_emoji else ""
+    E_TIP = "💡  " if show_emoji else ""
+    E_REFRESH = "⟳" if show_emoji else ""
 
     restaurant = data.get("RestaurantName", "Kookos")
     menus: list[dict] = data.get("MenusForDays", [])
@@ -169,22 +193,26 @@ def main() -> None:
             target_dates.append((monday + timedelta(days=i)).isoformat())
 
     print()
-    print(f"{BOLD}🎭  {restaurant}  ·  Haapaniemenkatu 6{RESET}")
+    print(f"{BOLD}{E_THEATRE}{restaurant}  ·  Haapaniemenkatu 6{RESET}")
 
-    filters: list[str] = []
-    if required_codes:
-        filters.append(f"Diet: {', '.join(sorted(required_codes))}")
-    if allowed_menu_types:
-        labels = [MENU_LABELS.get(t, t) for t in sorted(allowed_menu_types)]
-        filters.append(f"Menu: {', '.join(labels)}")
-    if not show_dessert:
-        filters.append("Desserts: hidden")
-    if not show_all:
-        rlabels = ROLE_LABELS.get(lang, ROLE_LABELS["fi"])
-        filters.append(f"Price: {rlabels.get(role, role)}")
-    if filters:
-        print(f"{DIM}    {'  ·  '.join(filters)}{RESET}")
-    print(f"{DIM}    {GREEN}⟳{DIM}  Menu cached for 1 hour  |  {DIM}teak-menu --help{RESET}")
+    if show_tooltips:
+        filters: list[str] = []
+        if required_codes:
+            filters.append(f"Diet: {', '.join(sorted(required_codes))}")
+        if allowed_menu_types:
+            labels = [MENU_LABELS.get(t, t) for t in sorted(allowed_menu_types)]
+            filters.append(f"Menu: {', '.join(labels)}")
+        if not show_dessert:
+            filters.append("Desserts: hidden")
+        if not show_all:
+            rlabels = ROLE_LABELS.get(lang, ROLE_LABELS["fi"])
+            filters.append(f"Price: {rlabels.get(role, role)}")
+        if filters:
+            print(f"{DIM}    {'  ·  '.join(filters)}{RESET}")
+        print(
+            f"{DIM}    {GREEN}{E_REFRESH} {DIM} Menu cached for 1 hour"
+            f"  |  {DIM}teak-menu --help{RESET}"
+        )
 
     any_found = False
     for target in target_dates:
@@ -230,7 +258,8 @@ def main() -> None:
             continue
         any_found = True
         print()
-        print(f"{BOLD}📅  {fmt_date(target, lang)}{RESET}")
+        day_label = fmt_date(target, lang)
+        print(f"{BOLD}{E_CALENDAR}{day_label}{RESET}")
         print(f"{DIM}    ⏰  Lunch: {lunch_time}{RESET}")
         print()
         for mname, mprice, dishes in matching_menus:
@@ -245,7 +274,7 @@ def main() -> None:
 
     if not any_found:
         print()
-        print(f"{YELLOW}  🍽️  No menu data found for the requested date(s).{RESET}")
+        print(f"{YELLOW}  {E_FOOD}No menu data found for the requested date(s).{RESET}")
         print()
         print("  Possible reasons:")
         print("    • The restaurant is closed today")
@@ -254,8 +283,13 @@ def main() -> None:
         print("    • Your filter settings exclude everything — try --all")
         print()
     else:
-        print(f"{DIM}  💡  Tip: run 'teak-menu --setup' to change preferences.{RESET}")
-        print()
+        if show_tooltips:
+            print(
+                f"{DIM}  {E_TIP}Tip: run 'teak-menu --setup'"
+                f" to change preferences.{RESET}"
+            )
+            print()
+
 
 if __name__ == "__main__":
     main()
