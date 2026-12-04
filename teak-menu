@@ -18,9 +18,6 @@ APP_NAME="teak-menu"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/${APP_NAME}"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/${APP_NAME}"
 CONFIG_FILE="${CONFIG_DIR}/preferences"
-MENU_CACHE="${CACHE_DIR}/menu.json"
-
-API_URL="https://www.compass-group.fi/menuapi/feed/json?costNumber=3067&language=fi"
 
 mkdir -p "$CONFIG_DIR" "$CACHE_DIR"
 
@@ -30,18 +27,17 @@ yellow() { printf '\033[33m%s\033[0m' "$*"; }
 red()    { printf '\033[31m%s\033[0m' "$*"; }
 dim()    { printf '\033[2m%s\033[0m' "$*"; }
 
-# ── first-time setup (3-step wizard) ─────────────────────────────────────
+# ── first-time setup (5-step wizard) ─────────────────────────────────────
 setup_preferences() {
-    local diet_prefs menu_types price_role
+    local diet_prefs menu_types price_role show_dessert pref_lang
 
     echo ""
     bold "🎭  Kookos Lunch Menu — Preferences Setup"
     echo ""
 
     # ── Step 1: Dietary restrictions ───────────────────────────────────
-    echo "  Step 1/3 — Dietary restrictions"
+    echo "  Step 1/5 — Dietary restrictions"
     echo "  Select any dietary requirements you have."
-    echo "  You'll only see dishes compatible with ALL your selections."
     echo ""
     echo "  1   No restrictions"
     echo "  2   Lactose-free  (L)"
@@ -84,7 +80,7 @@ setup_preferences() {
 
     # ── Step 2: Menu types ─────────────────────────────────────────────
     echo ""
-    echo "  Step 2/3 — Menu types to show"
+    echo "  Step 2/5 — Menu types to show"
     echo "  Which set-menu categories are you interested in?"
     echo ""
     echo "  1   All types"
@@ -122,7 +118,7 @@ setup_preferences() {
 
     # ── Step 3: Price role ─────────────────────────────────────────────
     echo ""
-    echo "  Step 3/3 — Your status"
+    echo "  Step 3/5 — Your status"
     echo "  Which price tier applies to you?"
     echo ""
     echo "  1   Student      (Opiskelija)"
@@ -147,11 +143,63 @@ setup_preferences() {
     echo ""
     echo "  $(green "✓")  Status: $(bold "$role_label")"
 
-    # ── Write config (3 lines) ─────────────────────────────────────────
+    # ── Step 4: Dessert ────────────────────────────────────────────────
+    echo ""
+    echo "  Step 4/5 — Dessert"
+    echo "  Do you want the dessert (Jälkiruoka) to appear in the menu?"
+    echo ""
+    echo "  1   Yes — show desserts"
+    echo "  2   No  — hide desserts"
+    echo ""
+    while true; do
+        read -r -p "  Enter number (1 or 2): " raw
+        case "$raw" in
+            1) show_dessert="true"; break ;;
+            2) show_dessert="false"; break ;;
+            *) echo "  $(red "Please enter 1 or 2.")" >&2 ;;
+        esac
+    done
+    echo ""
+    if [[ "$show_dessert" == "true" ]]; then
+        echo "  $(green "✓")  Desserts: shown"
+    else
+        echo "  $(green "✓")  Desserts: hidden"
+    fi
+
+    # ── Step 5: Language ───────────────────────────────────────────────
+    echo ""
+    echo "  Step 5/5 — Menu language"
+    echo "  Which language should the menu be displayed in?"
+    echo ""
+    echo "  1   Finnish   (Suomi)"
+    echo "  2   Swedish   (Svenska)"
+    echo "  3   English"
+    echo ""
+    while true; do
+        read -r -p "  Enter number (1, 2, or 3): " raw
+        case "$raw" in
+            1) pref_lang="fi"; break ;;
+            2) pref_lang="sv"; break ;;
+            3) pref_lang="en"; break ;;
+            *) echo "  $(red "Please enter 1, 2, or 3.")" >&2 ;;
+        esac
+    done
+    local lang_label
+    case "$pref_lang" in
+        fi) lang_label="Suomi" ;;
+        sv) lang_label="Svenska" ;;
+        en) lang_label="English" ;;
+    esac
+    echo ""
+    echo "  $(green "✓")  Language: $(bold "$lang_label")"
+
+    # ── Write config (5 lines) ─────────────────────────────────────────
     {
         echo "$diet_prefs"
         echo "$menu_types"
         echo "$price_role"
+        echo "$show_dessert"
+        echo "$pref_lang"
     } > "$CONFIG_FILE"
 
     echo ""
@@ -165,40 +213,48 @@ read_preferences() {
     fi
     local line_count
     line_count=$(wc -l < "$CONFIG_FILE" | tr -d ' ')
-    if [[ "$line_count" -lt 3 ]]; then
+    if [[ "$line_count" -lt 5 ]]; then
         echo ""
         yellow "  Old preferences format detected — let's set things up again."
         rm -f "$CONFIG_FILE"
         setup_preferences
-        line_count=3
+        line_count=5
     fi
-    PREF_DIET=$(sed  -n '1p' "$CONFIG_FILE")
-    PREF_MENU=$(sed  -n '2p' "$CONFIG_FILE")
-    PREF_ROLE=$(sed  -n '3p' "$CONFIG_FILE")
+    PREF_DIET=$(sed    -n '1p' "$CONFIG_FILE")
+    PREF_MENU=$(sed    -n '2p' "$CONFIG_FILE")
+    PREF_ROLE=$(sed    -n '3p' "$CONFIG_FILE")
+    PREF_DESSERT=$(sed -n '4p' "$CONFIG_FILE")
+    PREF_LANG=$(sed    -n '5p' "$CONFIG_FILE")
     PREF_DIET="${PREF_DIET:-all}"
     PREF_MENU="${PREF_MENU:-all}"
     PREF_ROLE="${PREF_ROLE:-student}"
+    PREF_DESSERT="${PREF_DESSERT:-true}"
+    PREF_LANG="${PREF_LANG:-fi}"
 }
 
 fetch_menu() {
+    local lang="${1:-fi}"
+    local cache_file="${CACHE_DIR}/menu_${lang}.json"
+    local url="https://www.compass-group.fi/menuapi/feed/json?costNumber=3067&language=${lang}"
     local now cache_age data
-    if [[ -f "$MENU_CACHE" ]]; then
+
+    if [[ -f "$cache_file" ]]; then
         now=$(date +%s)
         if [[ "$(uname)" == "Darwin" ]]; then
-            cache_age=$(( now - $(stat -f %m "$MENU_CACHE") ))
+            cache_age=$(( now - $(stat -f %m "$cache_file") ))
         else
-            cache_age=$(( now - $(stat -c %Y "$MENU_CACHE") ))
+            cache_age=$(( now - $(stat -c %Y "$cache_file") ))
         fi
         if [[ "$cache_age" -lt 3600 ]]; then
-            cat "$MENU_CACHE"
+            cat "$cache_file"
             return
         fi
     fi
 
     if command -v curl &>/dev/null; then
-        data=$(curl -sS --max-time 10 "$API_URL" 2>/dev/null) || true
+        data=$(curl -sS --max-time 10 "$url" 2>/dev/null) || true
     elif command -v wget &>/dev/null; then
-        data=$(wget -qO- --timeout=10 "$API_URL" 2>/dev/null) || true
+        data=$(wget -qO- --timeout=10 "$url" 2>/dev/null) || true
     else
         echo '{"error":"Neither curl nor wget found."}' >&2
         exit 1
@@ -207,7 +263,7 @@ fetch_menu() {
         echo '{"error":"Could not fetch the menu from the API."}' >&2
         exit 1
     fi
-    echo "$data" > "$MENU_CACHE"
+    echo "$data" > "$cache_file"
     echo "$data"
 }
 
@@ -231,7 +287,7 @@ main() {
     read_preferences
 
     local menu_json
-    menu_json=$(fetch_menu)
+    menu_json=$(fetch_menu "$PREF_LANG")
 
     echo "$menu_json" \
         | TEAK_MODE="$mode" \
@@ -239,6 +295,8 @@ main() {
           TEAK_PREFS="$PREF_DIET" \
           TEAK_MENU_TYPES="$PREF_MENU" \
           TEAK_ROLE="$PREF_ROLE" \
+          TEAK_SHOW_DESSERT="$PREF_DESSERT" \
+          TEAK_LANG="$PREF_LANG" \
           python3 "$PY_HELPER"
 }
 

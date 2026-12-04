@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """teak-menu.py — Parse the Compass Group JSON menu, filter by diet / menu
-type, and print with role-appropriate pricing.
+type / dessert preference, and print with role-appropriate pricing.
 
 Reads the menu JSON from stdin.
-Expects these environment variables:
-  TEAK_MODE        "today" | "tomorrow" | "week" | "raw"
-  TEAK_SHOW_ALL    "true" | "false"
-  TEAK_PREFS       space-separated diet codes, or "all"
-  TEAK_MENU_TYPES  space-separated menu categories, or "all"
-  TEAK_ROLE        "student" | "staff" | "visitor"
+Environment variables:
+  TEAK_MODE          "today" | "tomorrow" | "week" | "raw"
+  TEAK_SHOW_ALL      "true" | "false"
+  TEAK_PREFS         space-separated diet codes, or "all"
+  TEAK_MENU_TYPES    space-separated menu categories, or "all"
+  TEAK_ROLE          "student" | "staff" | "visitor"
+  TEAK_SHOW_DESSERT  "true" | "false"
+  TEAK_LANG          "fi" | "sv" | "en"
 """
 
 import json
@@ -23,17 +25,22 @@ YELLOW = "\033[33m"
 DIM = "\033[2m"
 RESET = "\033[0m"
 
-# ── keywords ──────────────────────────────────────────────────────────────
-VEGAN_KW = ["vegaani", "vegaaninen"]
-VEGETARIAN_KW = ["kasvis"]
+# ── multi-language keywords ───────────────────────────────────────────────
+VEGAN_KW = ["vegaani", "vegaaninen", "vegansk", "vegan"]
+VEGETARIAN_KW = ["kasvis", "vegetarisk", "vegetarian"]
+DESSERT_KW = ["jälkiruoka", "efterrätt", "dessert"]
 
 ROLE_KW: dict[str, tuple[str, str, str]] = {
     "fi": ("Opiskelija", "Henkilökunta", "Vierailija"),
+    "sv": ("Studerande", "Personal", "Besökare"),
+    "en": ("Student", "Staff", "Visitor"),
 }
 
 MENU_LABELS = {"vegan": "Vegan", "vegetarian": "Kasvis", "regular": "Lounas"}
 ROLE_LABELS = {
     "fi": {"student": "Opiskelija", "staff": "Henkilökunta", "visitor": "Vierailija"},
+    "sv": {"student": "Studerande", "staff": "Personal", "visitor": "Besökare"},
+    "en": {"student": "Student", "staff": "Staff", "visitor": "Visitor"},
 }
 
 
@@ -64,6 +71,9 @@ def is_compatible(component: str, required_codes: set[str]) -> bool:
 
 def classify_menu(name: str) -> str:
     nl = name.lower()
+    for kw in DESSERT_KW:
+        if kw in nl:
+            return "dessert"
     for kw in VEGAN_KW:
         if kw in nl:
             return "vegan"
@@ -73,10 +83,15 @@ def classify_menu(name: str) -> str:
     return "regular"
 
 
-def extract_price(price_str: str, role: str) -> str:
+def is_dessert_menu(name: str) -> bool:
+    nl = name.lower()
+    return any(kw in nl for kw in DESSERT_KW)
+
+
+def extract_price(price_str: str, role: str, lang: str = "fi") -> str:
     if not price_str:
         return ""
-    keywords = ROLE_KW.get("fi", ROLE_KW["fi"])
+    keywords = ROLE_KW.get(lang, ROLE_KW["fi"])
     idx = {"student": 0, "staff": 1, "visitor": 2}.get(role, 0)
     keyword = keywords[idx]
     parts = re.split(r"\s*/\s*", price_str)
@@ -86,11 +101,18 @@ def extract_price(price_str: str, role: str) -> str:
     return price_str
 
 
-def fmt_date(date_str: str) -> str:
+def fmt_date(date_str: str, lang: str = "fi") -> str:
     dt = datetime.strptime(date_str, "%Y-%m-%d")
-    days_fi = ["Maanantai", "Tiistai", "Keskiviikko", "Torstai",
-               "Perjantai", "Lauantai", "Sunnuntai"]
-    return f"{days_fi[dt.weekday()]} {dt.day}.{dt.month}.{dt.year}"
+    days = {
+        "fi": ["Maanantai", "Tiistai", "Keskiviikko", "Torstai",
+               "Perjantai", "Lauantai", "Sunnuntai"],
+        "sv": ["Måndag", "Tisdag", "Onsdag", "Torsdag",
+               "Fredag", "Lördag", "Söndag"],
+        "en": ["Monday", "Tuesday", "Wednesday", "Thursday",
+               "Friday", "Saturday", "Sunday"],
+    }
+    day_names = days.get(lang, days["fi"])
+    return f"{day_names[dt.weekday()]} {dt.day}.{dt.month}.{dt.year}"
 
 
 def main() -> None:
@@ -106,6 +128,7 @@ def main() -> None:
 
     mode = os.environ.get("TEAK_MODE", "today")
     show_all = os.environ.get("TEAK_SHOW_ALL", "false") == "true"
+    lang = os.environ.get("TEAK_LANG", "fi")
 
     prefs_str = os.environ.get("TEAK_PREFS", "all")
     required_codes: set[str] = set()
@@ -116,6 +139,10 @@ def main() -> None:
     allowed_menu_types: set[str] = set()
     if menu_types_str != "all" and not show_all:
         allowed_menu_types = set(menu_types_str.split())
+
+    show_dessert = os.environ.get("TEAK_SHOW_DESSERT", "true") == "true"
+    if show_all:
+        show_dessert = True
 
     role = os.environ.get("TEAK_ROLE", "student")
 
@@ -150,8 +177,10 @@ def main() -> None:
     if allowed_menu_types:
         labels = [MENU_LABELS.get(t, t) for t in sorted(allowed_menu_types)]
         filters.append(f"Menu: {', '.join(labels)}")
+    if not show_dessert:
+        filters.append("Desserts: hidden")
     if not show_all:
-        rlabels = ROLE_LABELS.get("fi", ROLE_LABELS["fi"])
+        rlabels = ROLE_LABELS.get(lang, ROLE_LABELS["fi"])
         filters.append(f"Price: {rlabels.get(role, role)}")
     if filters:
         print(f"{DIM}    {'  ·  '.join(filters)}{RESET}")
@@ -176,10 +205,14 @@ def main() -> None:
             name = sm.get("Name", "")
             price = sm.get("Price", "")
 
-            if allowed_menu_types:
-                cat = classify_menu(name)
-                if cat not in allowed_menu_types:
+            if is_dessert_menu(name):
+                if not show_dessert:
                     continue
+            else:
+                if allowed_menu_types:
+                    cat = classify_menu(name)
+                    if cat not in allowed_menu_types:
+                        continue
 
             components = sm.get("Components", [])
             filtered = [format_dish(c) for c in components if is_compatible(c, required_codes)]
@@ -187,7 +220,7 @@ def main() -> None:
                 continue
 
             if not show_all:
-                display_price = extract_price(price, role)
+                display_price = extract_price(price, role, lang)
             else:
                 display_price = price
 
@@ -197,7 +230,7 @@ def main() -> None:
             continue
         any_found = True
         print()
-        print(f"{BOLD}📅  {fmt_date(target)}{RESET}")
+        print(f"{BOLD}📅  {fmt_date(target, lang)}{RESET}")
         print(f"{DIM}    ⏰  Lunch: {lunch_time}{RESET}")
         print()
         for mname, mprice, dishes in matching_menus:
